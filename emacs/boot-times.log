@@ -1,19 +1,20 @@
     0.00s (+  0.00s) foundation-start
-   21.03s (+ 21.03s) straight-ready
-   26.84s (+  5.81s) core-ready
-   28.48s (+  1.64s) loader-loaded
-   28.48s (+  0.00s) boot-start
- 1220.34s (+1191.86s) boot-end
-GC: 0.6s of boot in garbage collection
+    4.46s (+  4.46s) straight-ready
+   15.24s (+ 10.78s) core-ready
+   22.35s (+  7.11s) loader-loaded
+   22.35s (+  0.00s) boot-start
+  561.37s (+539.02s) s1-end
+  568.62s (+  7.25s) boot-end
+GC: 0.5s of boot in garbage collection
 Slowest units:
-   32.75 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/files/org-manual/04-export
-   30.64 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/under-the-hood/elisp/00-types-a
-   28.60 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/the-screen/display/06-screen
-   20.89 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/files/org-manual/05-publish
-   20.25 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/under-the-hood/elisp/05-programs
-   19.70 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/the-screen/display/05-minibuffer
-   18.02 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/under-the-hood/dealing-with-trouble
-   16.62 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/reaching-outward/calculator/02-modes
-   16.60 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/reaching-outward/calculator/03-math
-   15.61 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/reaching-outward/calculator/06-programming
+   17.00 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/the-screen/display/06-screen
+   16.64 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/files/org-manual/04-export
+   13.00 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/under-the-hood/elisp/00-types-a
+   12.19 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/building-things/magit-todos
+   10.53 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/reaching-outward/calculator/06-programming
+   10.51 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/files/org-manual/05-publish
+   10.06 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/reaching-outward/calculator/01-basics
+    9.89 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/building-things/maintaining-large-programs
+    9.83 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/reaching-outward/calculator/02-modes
+    9.27 loaded    /root/home/shape/Subnet/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/text-editors/neomacs/Cyberdeck-Emacs/emacs-cyberdeck/files/org-manual/03-agenda
 

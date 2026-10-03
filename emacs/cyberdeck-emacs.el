@@ -721,7 +721,7 @@ Stat-cached, then hash-verified on-disk index: at most one full
 regex read per changed file per session, shared by
 `cyberdeck-emacs-file-remote', `-profile', and `-lexical-binding'."
   (when (file-exists-p file)
-    (let* ((key (file-truename file))
+    (let* ((key (cyberdeck-emacs--truename file))
            (sig (cyberdeck-emacs--file-sig file))
            (hit (gethash key cyberdeck-emacs--props-cache)))
       (cond
@@ -780,7 +780,7 @@ Filled by `cyberdeck-emacs--stage-of'; drained by
 
 (defun cyberdeck-emacs--stage-of (stages file line)
   "Normalize STAGES (the S<digit> tags on one headline) to the symbol
-\\='S1' or \\='S2'.
+\\='S1', \\='S2' or \\='S0' (stage zero: loads before S1).
 Anything else — S3, junk, or more than one stage tag — is S1 plus a
 warning naming FILE and LINE. Never throws: a bad stage must degrade
 to the always-safe stage, never fail discovery."
@@ -791,6 +791,7 @@ to the always-safe stage, never fail discovery."
       (cond
        ((string= s "S1") 'S1)
        ((string= s "S2") 'S2)
+        ((string= s "S0") 'S0)
        (t (push (format "%s:%d stage tag %s is not S1/S2 — treated as S1"
                         (file-name-nondirectory file) line s)
                 cyberdeck-emacs--stage-warnings)
@@ -836,9 +837,28 @@ absorb into the preceding unit, never skipped."
                       ;; pattern rejected every :: headline and such
                       ;; files silently never loaded). Hyphen included:
                       ;; org tags like :aiu-subnet: are legal.
-                      (tags (and (string-match "\\s-+\\(:[[:alnum:]_@:-]*:\\)\\s-*$" text)
+                      ;; The trailing tag RUN, whitespace between tags
+                      ;; allowed.  The old pattern could only match a run
+                      ;; with no space in it, so a headline tagged
+                      ;; ":EMACS_MECHANISM: :S2:" captured ":S2:" alone and
+                      ;; DROPPED :EMACS_MECHANISM: — the file then looked
+                      ;; untagged and silently never loaded.  Both spellings
+                      ;; must work, since stage tags are hand-written:
+                      ;; ":EMACS_MECHANISM:S2:" and ":EMACS_MECHANISM: :S2:".
+                      (tags (and (string-match
+                                  "\\(\\(?:[[:alnum:]_@:-]*:\\s-*\\)+\\)\\s-*$"
+                                  text)
                                  (match-string 1 text)))
-                     (names (and tags (split-string (string-trim tags ":" ":") ":" t)))
+                      ;; Turn the run's whitespace into colons, then split
+                      ;; on colons exactly as before, so ":A:B:" still yields
+                      ;; A and B and a single tag is unchanged.
+                      (names (and tags
+                                  (split-string
+                                   (string-trim
+                                    (replace-regexp-in-string "[[:space:]]" ":"
+                                                                tags)
+                                    ":" ":")
+                                   ":" t)))
                       (stages (cl-remove-if-not
                                (lambda (n) (string-match-p "\\`S[0-9]+\\'" n))
                                names)))
@@ -897,17 +917,58 @@ absorb into the preceding unit, never skipped."
   "FILE truename -> (SIG UNITS). Stat-validated memo so discovery,
 ordering, and compilation share one line scan per unchanged file.")
 
+(defvar cyberdeck-emacs--truename-cache (make-hash-table :test 'equal)
+  "Path string -> its `file-truename', for this boot.  The warm discovery
+pass used to ask for the same truename three times per file (`index-lookup'
+twice, `index-apply' once); through proot each is a syscall round trip, so
+the repeats were pure latency.  Same lifetime as the sibling memos above:
+one boot, never persisted, never written to the index.")
+
+(defvar cyberdeck-emacs--sig-cache (make-hash-table :test 'equal)
+  "Path string -> stat signature `(MTIME SIZE)' for this boot.  Same
+lifetime and rationale as `cyberdeck-emacs--truename-cache':
+`cyberdeck-emacs--file-sig' was computed once in
+`cyberdeck-emacs-file-tagged-units', again in `cyberdeck-emacs--index-lookup',
+and again in `cyberdeck-emacs--index-apply' — three `file-attributes'
+calls per file for one answer.  Never persisted: the index still stores
+mtime+size per entry, so the trust model is unchanged.")
+
+(defun cyberdeck-emacs--truename (file)
+  "`file-truename' of FILE, computed at most once per boot.
+Memoised per path string.  Falls back to the plain call when the memo is
+unavailable, so behaviour never depends on caching being present."
+  (if cyberdeck-emacs--truename-cache
+      (let ((hit (gethash file cyberdeck-emacs--truename-cache)))
+        (if hit
+            hit
+          (let ((v (file-truename file)))
+            (puthash file v cyberdeck-emacs--truename-cache)
+            v)))
+    (file-truename file)))
+
 (defun cyberdeck-emacs--file-sig (file)
-  "Stat signature (MTIME SIZE) of FILE, or nil when stat fails."
-  (let ((a (file-attributes file)))
-    (and a (list (nth 5 a) (nth 7 a)))))
+  "Stat signature (MTIME SIZE) of FILE, or nil when stat fails.
+Memoised per path string for the boot; one `file-attributes' call per
+file instead of one per call site.  A nil signature is a real answer and
+is memoised too, so a missing or unreadable file is not re-statted at
+every call site -- hence the ABSENT sentinel rather than a bare nil test."
+  (if cyberdeck-emacs--sig-cache
+      (let ((hit (gethash file cyberdeck-emacs--sig-cache :absent)))
+        (if (eq hit :absent)
+            (let* ((a (file-attributes file))
+                   (v (and a (list (nth 5 a) (nth 7 a)))))
+              (puthash file v cyberdeck-emacs--sig-cache)
+              v)
+          hit))
+    (let ((a (file-attributes file)))
+      (and a (list (nth 5 a) (nth 7 a))))))
 
 (defun cyberdeck-emacs-file-tagged-units (file)
   "Stat-cached wrapper around `cyberdeck-emacs--scan-file-tagged-units'.
  Consults the session memo, then the hash-verified on-disk index (which
  also fills the props/title memos), and re-scans only on a full miss."
   (when (file-exists-p file)
-    (let* ((key (file-truename file))
+    (let* ((key (cyberdeck-emacs--truename file))
            (sig (cyberdeck-emacs--file-sig file))
            (hit (gethash key cyberdeck-emacs--units-cache)))
       (cond
@@ -935,7 +996,7 @@ Stat-cached, then hash-verified on-disk index: at most one 4K read per
 changed file per session."
   (if (not (file-exists-p file))
       (file-name-nondirectory file)
-    (let* ((key (file-truename file))
+    (let* ((key (cyberdeck-emacs--truename file))
            (sig (cyberdeck-emacs--file-sig file))
            (hit (gethash key cyberdeck-emacs--title-cache)))
       (cond
@@ -972,7 +1033,7 @@ Warm-boot accelerator: verified entries skip all per-file parsing.")
   "Truenames hash-verified this session.  `cyberdeck-emacs--index-ensure'
 skips members: their entries are current by construction.")
 
-(defconst cyberdeck-emacs-discovery-index-version "2"
+(defconst cyberdeck-emacs-discovery-index-version "4"
   "Format version of the on-disk discovery index, tracked SEPARATELY
 from `cyberdeck-emacs-cache-salt'.
 
@@ -982,7 +1043,17 @@ salt to invalidate the index would also invalidate every compiled unit
 and force a full recompile, which is exactly what an index-only format
 change must never do.  Bump this instead; a mismatch is treated as
 absent, so the index is rebuilt by one full scan and never misread.
-2: per-entry :symbols (:code NAME/KIND/INTERACTIVE, :data var names).")
+2: per-entry :symbols (:code NAME/KIND/INTERACTIVE, :data var names).
+3: per-entry :stage, the per-FILE stage (\"S1\" unless every unit in the
+   file is S2).  Boot reads it to skip S2 files outright: no stat, no
+   read, no hash, no file-truename, no index-apply.  A version mismatch
+   is treated as an absent index, so this costs exactly one full rebuild
+    on the first boot after the bump and then nothing.
+4: per-entry :stage, corrected to compare stage SYMBOLS (S1/S2, what
+   `stage-of` returns).  Version 3 compared against the string S1, matched
+   nothing, and marked every file S2 -- the boot then skipped the whole tree
+   (0 units, BOOT THREW).  Bumping discards the poisoned v3 index; one full
+   rebuild, then nothing.")
 
 (defun cyberdeck-emacs-discovery-index-file ()
   "On-disk discovery index.  Under ~/.config/emacs, never the vault."
@@ -1039,23 +1110,28 @@ skip re-reading the whole vault.  Safety comes from the per-unit
 parts-hash guarding every compiled load — a stale entry can only
 cost a re-extract, never load stale code.  Hash mismatches still
 re-verify through `--index-ensure'.  Hits are marked
-session-verified; misses read nothing."
+session-verified; misses read nothing.
+TRUENAME and SIG are memoised for the boot, so the three sites that
+need them (here, `index-apply', and the scanner) cost one syscall
+between them rather than one each."
   (cyberdeck-emacs--index-load)
   (when (file-exists-p file)
-    (let ((entry (gethash (file-truename file)
-                          cyberdeck-emacs--discovery-index)))
+    (let* ((truename (cyberdeck-emacs--truename file))
+           (entry (gethash truename cyberdeck-emacs--discovery-index)))
       (when entry
         (let ((sig (cyberdeck-emacs--file-sig file)))
           (when (and sig
                      (equal (plist-get entry :mtime) (nth 0 sig))
                      (equal (plist-get entry :size) (nth 1 sig)))
-            (push (file-truename file) cyberdeck-emacs--index-verified)
+            (push truename cyberdeck-emacs--index-verified)
             entry))))))
 
 (defun cyberdeck-emacs--index-apply (file entry)
   "Fill all three session memos from verified ENTRY.  Returns the units
-(nil for untagged files — a real answer, not a miss)."
-  (let* ((key (file-truename file))
+(nil for untagged files — a real answer, not a miss).
+KEY and SIG come from the per-boot memos, so a warm pass never re-stats
+or re-resolves a path it has already seen."
+  (let* ((key (cyberdeck-emacs--truename file))
          (sig (cyberdeck-emacs--file-sig file))
          (units (plist-get entry :units))
          (props (plist-get entry :props))
@@ -1183,6 +1259,26 @@ fails to read is skipped whole, with one warning, never fatal."
                     (push (cadr f) data)))))))))
     (list :code (nreverse code) :data (nreverse data))))
 
+(defvar cyberdeck-emacs--scan-regressions nil
+  "Fresh scans that found FEWER units than the previous index recorded.
+Each entry is (FILE WAS NOW).  Non-empty after the walk means discovery
+is broken and the boot must NOT continue on a nearly empty unit list: a
+scanner that stops seeing `:EMACS_MECHANISM:' turns every file untagged,
+and the symptom is a silently empty Emacs, not an error.")
+
+(defun cyberdeck-emacs--scan-regression-p (file previous now)
+  "Non-nil when a fresh scan of FILE dropped from PREVIOUS units to NOW.
+Compares only when the index already held an entry, so a file's FIRST
+ever scan can never regress and is let through; that first scan is the
+one case nothing on disk can vouch for.  Losing every unit is always a
+regression; losing more than half is treated as one too, because a real
+edit removes a unit or two, while a scanner bug removes all of them."
+  (let ((was (and previous (length previous)))
+        (now-len (length (or now nil))))
+    (and was
+         (or (zerop now-len)
+             (< now-len (/ was 2))))))
+
 (defun cyberdeck-emacs--index-ensure (file)
   "Refresh FILE's index entry from session memos, scanning on miss.
 Skips session-verified files.  Untagged files get a nil-units entry so
@@ -1191,17 +1287,36 @@ later boots skip re-scanning them too.  Never throws."
       (when (and (file-exists-p file)
                  (not (member (file-truename file)
                               cyberdeck-emacs--index-verified)))
-        (let* ((units (cyberdeck-emacs-file-tagged-units file))
-               (props (and units (cyberdeck-emacs-file-properties file)))
-               (title (and units (cyberdeck-emacs-file-title file)))
-               (sig (cyberdeck-emacs--file-sig file))
-               (h (cyberdeck-emacs--cache-content-hash file))
+        (let* ((key (cyberdeck-emacs--truename file))
+               (entry (gethash key cyberdeck-emacs--discovery-index))
+               (sig0 (cyberdeck-emacs--file-sig file))
+               ;; Unchanged means the stored entry already describes this
+               ;; file exactly.  Say so here and skip the read, the content
+               ;; hash and the symbol extraction: those are the bulk of the
+               ;; reading phase, and without this test they were paid again
+               ;; on every boot for every unit file in the tree.
+               (unchanged (and entry sig0
+                               (equal (plist-get entry :mtime) (nth 0 sig0))
+                               (equal (plist-get entry :size) (nth 1 sig0))))
+               ;; The previous UNIT LIST, not the entry plist: comparing a
+               ;; plist's element count against a unit count reports a
+               ;; regression on every re-scan of an untagged file, which
+               ;; would refuse the boot for a file that was never tagged.
+               (previous (and entry (plist-get entry :units)))
+               (units (and (not unchanged)
+                           (cyberdeck-emacs-file-tagged-units file)))
+               (props (and units (not unchanged)
+                          (cyberdeck-emacs-file-properties file)))
+               (title (and units (not unchanged)
+                           (cyberdeck-emacs-file-title file)))
+               (sig (or sig0 (cyberdeck-emacs--file-sig file)))
+               (h (and (not unchanged) (cyberdeck-emacs--cache-content-hash file)))
                ;; Extraction only: record what each unit defines so a later
                ;; step can decide. Nothing is autoloaded and no load order
                ;; changes here. Costs one read pass per CHANGED file, so
                ;; warm boots never pay it.
                (syms
-                (and units
+                (and units (not unchanged)
                      (let ((cybers nil))
                        (dolist (u units)
                          (let* ((parts (car (cyberdeck-emacs--compile-unit-parts
@@ -1211,14 +1326,44 @@ later boots skip re-scanning them too.  Never throws."
                                         parts file))
                                  cybers)))
                        (nreverse cybers)))))
+          ;; Loud, not silent: a scan that suddenly sees fewer units is a
+          ;; scanner bug until proven otherwise, and the boot below must
+          ;; refuse to continue rather than come up empty.
+          (when (and (not unchanged)
+                     (cyberdeck-emacs--scan-regression-p file previous units))
+            (let ((was (length previous))
+                  (now-len (length (or units nil))))
+              (push (list (file-truename file) was now-len)
+                    cyberdeck-emacs--scan-regressions)
+              (cyberdeck-emacs-record-error
+               :level 'file :file file
+               :message (format "unit scan regression: %d unit(s) before, %d now — scanner or tags changed"
+                                was now-len))))
           (when (and sig h)
             (puthash (file-truename file)
                      (list :mtime (nth 0 sig) :size (nth 1 sig)
                            :hash h :units units :props props :title title
-                           :symbols syms)
+                           :symbols syms
+                           ;; Per-FILE stage, so boot can skip an S2 file
+                           ;; without opening, statting or truenaming it.
+                           ;; S1 wins: a file holding even one S1 unit must
+                           ;; be walked and scanned like any other.
+                           ;; Compare SYMBOLS: `stage-of' normalizes to 'S1
+                           ;; / 'S2 (see its docstring).  Comparing against
+                           ;; the string "S1" matched nothing, marked every
+                           ;; file S2, and the boot skipped the whole tree.
+                           :stage (if (or (null units)
+                                          (seq-find (lambda (u)
+                                                      (let ((s (plist-get u :stage)))
+                            (not (or (eq s 'S2)
+                                     (equal s "S2")))))
+                                                    units))
+                                      "S1"
+                                    "S2"))
                      cyberdeck-emacs--discovery-index)
-            (push (file-truename file) cyberdeck-emacs--index-verified)
-            (setq cyberdeck-emacs--discovery-dirty t))))
+            (push key cyberdeck-emacs--index-verified)
+            (unless unchanged
+              (setq cyberdeck-emacs--discovery-dirty t)))))
     (error nil)))
 
 (defun cyberdeck-emacs--state< (a b)
@@ -1239,7 +1384,7 @@ later boots skip re-scanning them too.  Never throws."
   (or (plist-get u :id)
       (list (plist-get u :file) (plist-get u :start-line))))
 
-(defvar cyberdeck-emacs--bootstrap-first-paths '("cyberdeck-keyboard/"
+(defvar cyberdeck-emacs--bootstrap-first-paths '("biomechanical-input-interface/"
                                                    "cyberdeck-dashboard/")
   "Path fragments whose units load before everything else, group by
 group in listed order (keyboard, then dashboard). Matched with
@@ -1249,6 +1394,17 @@ group is unchanged.")
 (defvar cyberdeck-emacs--bootstrap-first-ids '()
   "Unit IDs loading right after the bootstrap path groups, in listed
 order. Empty: path pinning covers the current bootstrap set.")
+
+(defvar cyberdeck-emacs--fundamental-first-paths
+  '("entering-the-machine/cyberdeck-dashboard/"
+    "the-screen/modeline/"
+    "files/aiu-registration/cyberdeck/aiu-frame/"
+    "files/aiu-registration/cyberdeck/biomechanical-input-interface/")
+  "Path fragments ordering S0 (Fundamental) units at boot, in listed
+group order: dashboard, modeline, mindmap frame, keyboard. The screen
+is fully up before anything else loads. Matched with `regexp-quote'
+against the unit's :file, like the bootstrap lists. Relative order
+inside each group is unchanged.")
 
 (defvar cyberdeck-emacs--dashboard-complete-at nil
   "1-based position of the last dashboard-group unit in the current
@@ -1299,12 +1455,27 @@ are inside the pinned block or parentless).  Never throws."
 (defun cyberdeck-emacs--collect-units (files)
   "Order tagged heading units across FILES: chained parents-first via a
 cycle-guarded walk (siblings by :MM_ORDER:), chainless units appended
-after by file and position.  Returns ordered unit plists."
+after by file and position.  Returns ordered unit plists.
+
+Refuses to pass a file through whose index record claims units but whose
+extracted parts are empty.  That combination is impossible for a real
+file and is the exact signature of the memo-not-populated bug: the unit
+then writes a code-less .el and every `defun' in it reports VOID at load,
+which is a silent, whole-unit code loss.  Signalling loudly here is
+deliberate -- this function is on the boot path and must not swallow it."
   (let* ((states (mapcan (lambda (f)
-                           (mapcar (lambda (u)
-                                     (plist-put (copy-sequence u)
-                                                :file f))
-                                   (cyberdeck-emacs-file-tagged-units f)))
+                           (let ((units (cyberdeck-emacs-file-tagged-units f)))
+                             (when (and (null units)
+                                        (plist-get (gethash f cyberdeck-emacs--discovery-index)
+                                                   :units))
+                               (error "cyberdeck-emacs: REFUSING empty parts for %s -- \
+index record claims units but extraction produced none; memo not \
+populated, writing it would drop the unit's code silently"
+                                      f))
+                             (mapcar (lambda (u)
+                                       (plist-put (copy-sequence u)
+                                                  :file f))
+                                     units)))
                          files))
          (chained (seq-filter (lambda (s) (or (plist-get s :parent)
                                               (plist-get s :order)))
@@ -1380,6 +1551,390 @@ after by file and position.  Returns ordered unit plists."
           (push f out))))
     (nreverse out)))
 
+(defvar cyberdeck-emacs--s1-units nil
+  "Units the boot loop compiles and loads, in chain order.  Nil until
+`cyberdeck-emacs--partition-stages' runs.")
+
+(defvar cyberdeck-emacs--s2-units nil
+  "S2 units from this boot's partition, in their discovery order.  They
+are deliberately NOT in `cyberdeck-emacs--s1-units'.")
+
+(defvar cyberdeck-emacs--units-by-id nil
+  "Alist of :ID: . unit plist over ALL units of this boot's discovery,
+S1 and S2 alike, so an on-demand load can walk a parent chain that
+crosses the stage boundary.")
+
+(defvar cyberdeck-emacs--units-by-key nil
+  "Alist of unit-key . unit plist over ALL units of this boot's discovery,
+S1 and S2 alike, so an on-demand load can walk its own parent chain.")
+
+(defvar cyberdeck-emacs--s2-on-demand nil
+  "Alist of unit-key . t for S2 units already loaded on demand.")
+
+(defvar cyberdeck-emacs--s2-clobber-skips nil
+  "S2 symbols deliberately left WITHOUT an autoload because a real
+function already owns the name.  An autoload there would shadow working
+code.  Reported at boot, never silent.")
+
+(defun cyberdeck-emacs--bootstrap-unit-p (unit)
+  "Non-nil when UNIT is pinned bootstrap and therefore always S1.
+Mirrors the path/id lists `cyberdeck-emacs--pin-bootstrap-units' uses, so
+a `:stage:' tag can never move keyboard or dashboard out of the boot
+loop — they carry the keymap and the frame."
+  (or (cl-some (lambda (frag)
+                (string-match-p (regexp-quote frag)
+                                (or (plist-get unit :file) "")))
+              cyberdeck-emacs--bootstrap-first-paths)
+      (and (plist-get unit :id)
+           (member (plist-get unit :id) cyberdeck-emacs--bootstrap-first-ids))))
+
+(defun cyberdeck-emacs--partition-stages (ordered)
+  "Split ORDERED into boot units and S2 units.  The boot list is S0
+(Fundamental) first in fundamental-group order, then S1; both halves
+keep ORDERED's relative order, so an S1 boot with no tags is
+byte-for-byte what it was before staging existed.  A bootstrap unit
+tagged S2 is forced to S1 whatever its tag says; an S0 tag always wins
+over bootstrap pinning.  Never throws: any failure degrades to all-S1,
+which is the always-safe stage.
+
+Also records `cyberdeck-emacs--units-by-id' so an on-demand S2 load can
+find an ancestor that lives in S1."
+  (condition-case nil
+      (let (s0 s1 s2)
+        (dolist (u ordered)
+          (let ((stage (if cyberdeck-emacs--boot-ignore-stages
+                           'S1
+                         (cyberdeck-emacs--stage-of-unit u))))
+            (cond
+             ((and (eq stage 'S2)
+                   (not (cyberdeck-emacs--bootstrap-unit-p u)))
+              (push u s2))
+             ((eq stage 'S0)
+              (push u s0))
+             (t
+              (push u s1)))))
+        (let (f-ordered rest)
+          (setq rest (nreverse s0))
+          (dolist (frag cyberdeck-emacs--fundamental-first-paths)
+            (let (group com)
+              (dolist (u rest)
+                (if (string-match-p (regexp-quote frag)
+                                    (or (plist-get u :file) ""))
+                    (push u group)
+                  (push u com)))
+              (setq f-ordered (nconc f-ordered (nreverse group))
+                    rest (nreverse com))))
+          (setq f-ordered (nconc f-ordered rest))
+          (setq cyberdeck-emacs--s1-units (nconc f-ordered (nreverse s1))
+                cyberdeck-emacs--s2-units (nreverse s2)
+              cyberdeck-emacs--units-by-key
+              (let (a)
+                (dolist (u ordered)
+                  (push (cons (cyberdeck-emacs--unit-key u) u) a))
+                (nreverse a))
+              cyberdeck-emacs--units-by-id
+              (let (a)
+                (dolist (u ordered)
+                  (when-let* ((id (plist-get u :id)))
+                    (push (cons id u) a)))
+                (nreverse a)))
+        (cons cyberdeck-emacs--s1-units cyberdeck-emacs--s2-units)))
+    (error
+     (setq cyberdeck-emacs--s1-units ordered
+           cyberdeck-emacs--s2-units nil
+           cyberdeck-emacs--units-by-id nil
+           cyberdeck-emacs--units-by-key nil)
+     (cons ordered nil))))
+
+(defun cyberdeck-emacs--stage-of-unit (unit)
+  "The stage of UNIT: `S0', `S1', `S2', or nil when discovery found no tag.
+nil means S1.  Never re-reads the file:
+`cyberdeck-emacs--scan-file-tagged-units' already put :stage on the
+plist, so this is a field read, not a parse."
+  (let ((s (plist-get unit :stage)))
+    (cond ((null s) 'S1)
+          ((stringp s) (cond ((string= s "S2") 'S2)
+                             ((string= s "S0") 'S0)
+                             (t 'S1)))
+          ((eq s 'S2) 'S2)
+          ((eq s 'S0) 'S0)
+          (t 'S1))))
+
+(defun cyberdeck-emacs--s2-dir ()
+  "Directory holding generated S2 on-demand files."
+  (expand-file-name "s2/" (cyberdeck-emacs--unit-elc-dir)))
+
+(defun cyberdeck-emacs--s2-feature (unit)
+  "Feature symbol naming UNIT's generated on-demand file."
+  (intern (format "cyberdeck-s2-%s"
+                  (substring (secure-hash 'sha256
+                                          (format "%s"
+                                                  (cyberdeck-emacs--unit-key
+                                                   unit)))
+                             0 16))))
+
+(defun cyberdeck-emacs--s2-el-path (unit)
+  "Path of the generated on-demand file for UNIT.
+Keyed by unit-key only, NOT by parts hash: an S2 unit is interpreted
+when first used, so there is no .elc to keep in step, and rewriting the
+same path is what makes a second load a no-op."
+  (expand-file-name (format "%s.el" (cyberdeck-emacs--s2-feature unit))
+                    (cyberdeck-emacs--s2-dir)))
+
+(defun cyberdeck-emacs--unit-loaded-p (unit)
+  "Non-nil when UNIT is already in memory.
+An S1 unit is in memory once the boot loop has passed it; an S2 unit is
+in memory only after its on-demand file ran.  Never throws."
+  (let ((key (cyberdeck-emacs--unit-key unit)))
+    (or (assq key cyberdeck-emacs--s2-on-demand)
+        (memq unit cyberdeck-emacs--s1-units))))
+
+(defun cyberdeck-emacs--s2-load-ancestor (unit)
+  "Load ancestor UNIT, which the boot loop left behind because it is S2.
+Its generated file ensures ITS ancestors first, so the chain walks
+upwards correctly however deep it goes."
+  (let ((el (cyberdeck-emacs--s2-el-path unit)))
+    (when (file-exists-p el)
+      (load el nil t))
+    (push (cons (cyberdeck-emacs--unit-key unit) t)
+          cyberdeck-emacs--s2-on-demand)))
+
+(defun cyberdeck-emacs--s2-ensure-ancestors (key)
+  "Make sure every `:MM_PARENT:' ancestor of unit KEY is in memory.
+Called from the head of each generated on-demand file, before that unit's
+own code.  An S1 ancestor is already there and costs one lookup; an S2
+ancestor is loaded, and ITS generated file ensures its own ancestors
+first, so the chain walks upwards correctly however deep it goes.
+
+Cycle-guarded twice over, and never throws: `cyberdeck-emacs--collect-units'
+already broke parent cycles during discovery, and the `seen' list plus the
+iteration cap make a hand-edited or stale chain safe as well.  Failing to
+resolve an ancestor must not stop the unit from loading."
+  (condition-case nil
+      (let ((cur key) (seen nil) (steps 0))
+        (while (and cur (< (cl-incf steps) 200))
+          (let* ((unit (cdr (assoc cur cyberdeck-emacs--units-by-key)))
+                 (pid (and unit (plist-get unit :parent))))
+            (cond
+             ((null unit) (setq cur nil))
+             ((or (null pid) (string= (format "%s" pid) "none"))
+              (setq cur nil))
+             ((member pid seen) (setq cur nil))
+             (t
+              (push pid seen)
+              ;; #'equal as the THIRD argument: `(assoc K A :test #'equal)'
+              ;; is four arguments and assoc takes at most three.  It
+              ;; signalled wrong-number-of-arguments, which the
+              ;; condition-case above swallowed, so an S2 unit loaded with
+              ;; its ancestors silently missing.  `equal' is already
+              ;; assoc's default test.
+              (let ((next (cdr (assoc pid cyberdeck-emacs--units-by-id))))
+                (unless next (setq cur nil))
+                (when next
+                  (unless (cyberdeck-emacs--unit-loaded-p next)
+                    (cyberdeck-emacs--s2-load-ancestor next))
+                  (setq cur pid)))))))
+        nil)
+    (error nil)))
+
+(defun cyberdeck-emacs--s2-index-entry (unit)
+  "The index's :symbols entry for UNIT: (:code ((NAME KIND INT)...) :data ...).
+Found by start line, the key `:symbols' is stored under.  Returns nil when
+the index has no entry, which means no autoload for this unit rather than
+a guessed one."
+  (let ((file (plist-get unit :file))
+        (line (plist-get unit :start-line))
+        (hit nil))
+    (when (file-exists-p file)
+      (let ((entry (cyberdeck-emacs--index-lookup file)))
+        (when entry
+          (dolist (p (plist-get entry :symbols))
+            (when (equal (car p) line)
+              (setq hit (cdr p)))))))
+    hit))
+
+(defun cyberdeck-emacs--s2-write-on-demand (unit symbols)
+  "Write UNIT's generated on-demand file, with SYMBOLS' `autoload' calls.
+The file's head ensures the parent chain, then the unit's own parts are
+evaluated exactly as the boot loop would have evaluated them.  The whole
+body sits behind its own `provide', so loading the file a second time —
+which happens when a second symbol of the same unit is first used — does
+nothing at all.
+
+The unit is evaluated, never byte-compiled: an S2 unit that never gets
+used must leave no .elc behind, so adding a `:stage:' tag cannot change
+the compile set."
+  (let ((el (cyberdeck-emacs--s2-el-path unit))
+        (feat (cyberdeck-emacs--s2-feature unit))
+        (key (cyberdeck-emacs--unit-key unit))
+        (parts (car (cyberdeck-emacs--compile-unit-parts
+                     (plist-get unit :file) unit))))
+    (condition-case nil
+        (progn
+          (make-directory (cyberdeck-emacs--s2-dir) t)
+          (with-temp-file el
+            (insert (format ";;; cyberdeck-emacs S2 unit -*- lexical-binding: %s -*-\n"
+                            (if cyberdeck-emacs-lexical-binding "t" "nil"))
+                    ";; Generated on demand. Do not edit; regenerated each boot.\n"
+                    (format ";; unit: %s:%s %s\n"
+                            (file-name-nondirectory (plist-get unit :file))
+                            (or (plist-get unit :start-line) 1)
+                            (or (plist-get unit :title) ""))
+                    ";; Stage: S2 — loaded by first use, never at boot.\n\n")
+            (insert (format "(unless (featurep '%s)\n" feat))
+            ;; %S, not '%s: a unit key is usually an :ID: UUID, a STRING,
+            ;; and `'11111111-1111-...' does not even read — the generated
+            ;; file would fail to load and every symbol in it would stay a
+            ;; dead autoload.
+            (insert (format "  (cyberdeck-emacs--s2-ensure-ancestors %S)\n" key))
+            (dolist (p parts)
+              (insert "  " (plist-get p :body) "\n\n"))
+            (insert (format "  (provide '%s))\n" feat)))
+          (dolist (sym symbols)
+            (autoload (car sym) el nil (and (nth 2 sym) t)))
+          t)
+      (error
+       (message "cyberdeck-emacs: could not stage S2 unit %s:%s"
+                (file-name-nondirectory (or (plist-get unit :file) "?"))
+                (or (plist-get unit :start-line) 1))
+       nil))))
+
+(defun cyberdeck-emacs--register-s2-autoloads (s2-units)
+  "Stage every unit in S2-UNITS for first-use loading.
+A symbol already bound to a REAL function is left alone and recorded in
+`cyberdeck-emacs--s2-clobber-skips': an autoload there would shadow
+working code, so skipping is the only safe move and it is never silent.
+Returns the number of units staged."
+  (let (staged)
+    (dolist (unit s2-units)
+      (let* ((entry (cyberdeck-emacs--s2-index-entry unit))
+             (code (and entry (plist-get entry :code))))
+        (when code
+          (let (syms)
+            (dolist (rec code)
+              (let ((sym (car rec)))
+                (cond
+                 ((fboundp sym)
+                  ;; Already an autoload: leave whoever installed it.
+                  (unless (autoloadp sym)
+                    (push (cons sym unit) cyberdeck-emacs--s2-clobber-skips)))
+                 (t (push rec syms)))))
+            (when (and syms
+                       (cyberdeck-emacs--s2-write-on-demand
+                        unit (nreverse syms)))
+              (push unit staged))))))
+    (length staged)))
+
+(defvar cyberdeck-emacs--s2-dirty-files nil
+  "Walked paths whose S2 index record differs from the single find listing.
+Rescanned lazily on first use, never at boot.")
+
+(defvar cyberdeck-emacs--s2-boot-files nil
+  "S2 files skipped this boot, for index-only autoload registration.")
+
+(defun cyberdeck-emacs--s2-load-unit-code (key)
+  "Load S2 unit KEY on first use. Validates, rescans if dirty or changed,
+reports clearly if gone. Never throws: first use reports, it never breaks."
+  (condition-case err
+      (let* ((unit (cdr (assoc key cyberdeck-emacs--units-by-key)))
+             (file (and unit (plist-get unit :file))))
+        (cond
+         ((or (null unit) (null file))
+          (message "cyberdeck-emacs: S2 unit gone (no record for key): %S" key)
+          nil)
+         ((not (file-exists-p file))
+          (message "cyberdeck-emacs: S2 file deleted: %s" file)
+          (lwarn 'cyberdeck-emacs :warning "S2 file deleted: %s" file)
+          nil)
+         (t
+          (when (member file cyberdeck-emacs--s2-dirty-files)
+            (cyberdeck-emacs--index-ensure file)
+            (setq cyberdeck-emacs--s2-dirty-files
+                  (delete file cyberdeck-emacs--s2-dirty-files)))
+          (let ((entry (cyberdeck-emacs--index-lookup file)))
+            (when (null entry)
+              (cyberdeck-emacs--index-ensure file)
+              (setq entry (cyberdeck-emacs--index-lookup file))))
+          (cyberdeck-emacs--s2-ensure-ancestors key)
+          (let* ((entry2 (cyberdeck-emacs--s2-index-entry unit))
+                 (code (and entry2 (plist-get entry2 :code))))
+            (if (null code)
+                (progn
+                  (message "cyberdeck-emacs: S2 unit has no symbols: %s" file)
+                  nil)
+              (when (cyberdeck-emacs--s2-write-on-demand unit code)
+                (let ((el (cyberdeck-emacs--s2-el-path unit)))
+                  (load el nil t)
+                  (push (cons key t) cyberdeck-emacs--s2-on-demand)
+                  t)))))))
+    (error
+     (message "cyberdeck-emacs: S2 first-use load failed for %S: %s"
+              key (error-message-string err))
+     nil)))
+
+(defun cyberdeck-emacs--register-s2-from-index (s2-files table)
+  "Register autoloads for S2-FILES from index records only.
+No file-exists-p, file-truename, file-attributes, read or hash for them,
+and no index-apply: units, stage and symbols come straight from the index
+record. TABLE is the single find listing (path -> (mtime . size)), used
+only in memory to mark changed files dirty for lazy rescan on first use.
+Deleted S2 files (in the index but absent from TABLE) still get autoloads,
+so first use reports them gone instead of failing silently.
+Returns units staged."
+  (let ((staged 0))
+    (dolist (f s2-files)
+      (let ((entry (gethash f cyberdeck-emacs--discovery-index)))
+        (when (and entry (plist-get entry :units))
+          (let* ((sig (and table (gethash f table)))
+                 (match (and sig
+                             (equal (plist-get entry :mtime) (car sig))
+                             (equal (plist-get entry :size) (cdr sig)))))
+            (unless match
+              (push f cyberdeck-emacs--s2-dirty-files))
+            (let ((syms-by-line (plist-get entry :symbols)))
+              (dolist (u0 (plist-get entry :units))
+                (let* ((u (copy-sequence u0)))
+                  (plist-put u :file f)
+                  (let ((key (cyberdeck-emacs--unit-key u)))
+                    (unless (assoc key cyberdeck-emacs--units-by-key)
+                      (push (cons key u) cyberdeck-emacs--units-by-key))
+                    (let ((id (plist-get u :id)))
+                      (when (and id (not (assoc id cyberdeck-emacs--units-by-id)))
+                        (push (cons id u) cyberdeck-emacs--units-by-id)))
+                    (let* ((line (plist-get u :start-line))
+                           (hit nil))
+                      (dolist (p syms-by-line)
+                        (when (equal (car p) line)
+                          (setq hit (cdr p))))
+                      (let ((code (and hit (plist-get hit :code))))
+                        (when code
+                          (let ((el (cyberdeck-emacs--s2-el-path u))
+                                (feat (cyberdeck-emacs--s2-feature u)))
+                            (make-directory (cyberdeck-emacs--s2-dir) t)
+                            (with-temp-file el
+                              (insert (format ";;; cyberdeck-emacs S2 stub -*- lexical-binding: t -*-\n;; unit: %s:%s\n" (file-name-nondirectory f) (or line 1)))
+                              (insert (format "(cyberdeck-emacs--s2-load-unit-code %S)\n" key))
+                              (insert (format "(provide '%s)\n" feat)))
+                            (dolist (rec code)
+                              (let ((sym (car rec))
+                                    (interactive (nth 2 rec)))
+                                (cond
+                                 ((fboundp sym)
+                                  (unless (autoloadp sym)
+                                    (push (cons sym u) cyberdeck-emacs--s2-clobber-skips)))
+                                 (t
+                                  (autoload sym el nil (and interactive t))
+                                  (setq staged (1+ staged))))))))))))))))))
+    (maphash
+     (lambda (k entry)
+       (when (and (equal (plist-get entry :stage) "S2")
+                  (plist-get entry :units)
+                  (or (null table) (null (gethash k table)))
+                  (not (member k s2-files)))
+         (push k cyberdeck-emacs--s2-dirty-files)))
+     cyberdeck-emacs--discovery-index)
+    staged))
+
 (defun cyberdeck-emacs--ordered-units (extension directory &optional progress-fn)
   "Single discovery pass: (ORDERED-UNITS . ORDERED-FILES) under DIRECTORY.
 Runs the walk, tag filter, and `--collect-units' exactly once; both
@@ -1408,14 +1963,74 @@ files are never read, loaded, or compiled — by any caller."
              (total (length all))
              (n 0)
              (tagged nil))
-         (dolist (f all)
-           (setq n (1+ n))
-           (when progress-fn (funcall progress-fn n total f))
-           (when (cyberdeck-emacs-file-loadable-p f) (push f tagged))
-           ;; Same pass refreshes the index entry (verified files skip,
-           ;; changed files rescan from the session memos just filled):
-           ;; one walk, each file named once.
-           (cyberdeck-emacs--index-ensure f))
+         (cyberdeck-emacs--index-load)
+         ;; One `find -newer' call decides for the whole tree which files
+         ;; may be served from the index untouched.  NIL when that call
+         ;; failed, and NIL means "trust nothing": every file then falls
+         ;; through to the per-file stat+scan path, i.e. today's exact
+         ;; behaviour.
+          (cyberdeck-emacs--index-load)
+          (let* ((stats (cyberdeck-emacs--stat-table directory))
+                 (table (car stats))
+                 (reason (cdr stats))
+                 (from-index 0)
+                 (rescanned 0))
+            ;; COMMIT 2: partition by index :stage using only in-memory lookup.
+            ;; S2 files never iterated below: no stat, read, hash, truename,
+            ;; or index-apply for them. Stage comes from the index record;
+            ;; new files (no record) fall through to S1 and are scanned.
+            (setq cyberdeck-emacs--s2-boot-files nil)
+            (let ((s1f nil) (s2f nil))
+              (dolist (f all)
+                (if (and (not cyberdeck-emacs--boot-ignore-stages)
+                         (equal (plist-get (gethash f cyberdeck-emacs--discovery-index) :stage) "S2"))
+                    (push f s2f)
+                  (push f s1f)))
+              (setq all (nreverse s1f))
+              (setq total (length all))
+              (setq n 0)
+              (setq cyberdeck-emacs--s2-boot-files (nreverse s2f)))
+            (dolist (f all)
+              (setq n (1+ n))
+              (when progress-fn (funcall progress-fn n total f))
+              ;; Keyed by the WALKED path: the same absolute string `find'
+              ;; listed, so a trusted file costs no file-truename call at
+              ;; all.  Safe because the vault has no symlinks; the
+              ;; fallback path still uses the memoised truename.
+              (let* ((key f)
+                     (sig (and table (gethash key table)))
+                     (entry (and sig
+                                 (gethash key cyberdeck-emacs--discovery-index)))
+                     (match (and entry sig
+                                (equal (plist-get entry :mtime) (car sig))
+                                (equal (plist-get entry :size) (cdr sig)))))
+                (cond
+                 ;; Unchanged and indexed.  `index-apply' fills the same
+                 ;; units/props/title memos `file-tagged-units' would, from
+                 ;; the entry alone -- no stat, no read, no hash.  It MUST
+                 ;; run: `--collect-units' builds every unit's parts from
+                 ;; `cyberdeck-emacs-file-tagged-units', i.e. from the memo.
+                 ;; Reading `:units' off the entry and moving on left that
+                 ;; memo empty, parts came back nil, and units silently
+                 ;; wrote code-less .el files ("defined but VOID").
+                 (match
+                  (setq from-index (1+ from-index))
+                  (cyberdeck-emacs--index-apply f entry)
+                  (when (plist-get entry :units) (push f tagged)))
+                 ;; Changed, unindexed, or the listing was untrustworthy:
+                 ;; today's path -- stat to trust, scan on mismatch, refresh
+                 ;; the entry in the same pass.
+                 (t
+                  (setq rescanned (1+ rescanned))
+                  (when (cyberdeck-emacs-file-loadable-p f) (push f tagged))
+                  (cyberdeck-emacs--index-ensure f)))))
+            ;; COMMIT 2: S2 autoloads from index records only (no file I/O).
+            (when cyberdeck-emacs--s2-boot-files
+              (cyberdeck-emacs--register-s2-from-index
+               cyberdeck-emacs--s2-boot-files table)
+              (setq cyberdeck-emacs--s2-boot-files nil))
+            (cyberdeck-emacs--report-discovery
+             from-index rescanned (null table) reason))
          (setq tagged (nreverse tagged))
          (let ((skipped (- total (length tagged)))
                (units (cyberdeck-emacs--collect-units tagged)))
@@ -1429,6 +2044,125 @@ files are never read, loaded, or compiled — by any caller."
     (message "cyberdeck-emacs: directory does not exist: %s"
              directory)
     nil))
+
+(defvar cyberdeck-emacs--stat-table nil
+  "ABSOLUTE PATH -> (MTIME . SIZE) for every file under the vault, from ONE
+`find -printf' call.  NIL means the call was unusable and nothing may be
+trusted.  Computed once per boot, never persisted.")
+
+(defvar cyberdeck-emacs--discovery-report nil
+  "One-line discovery summary for this boot, set by
+`cyberdeck-emacs--report-discovery'.")
+
+(defun cyberdeck-emacs--report-discovery (from-index rescanned fallback reason)
+  "Record and print this boot's one-line discovery summary."
+  (setq cyberdeck-emacs--discovery-report
+        (format "discovery: from-index=%d rescanned=%d fallback=%s mode=%s%s"
+                from-index rescanned
+                (if fallback "yes" "no")
+                (if cyberdeck-emacs--boot-ignore-stages "full" "staged")
+                (if (and fallback reason) (format " (%s)" reason) "")))
+  (message "cyberdeck-emacs: %s" cyberdeck-emacs--discovery-report))
+
+(defun cyberdeck-emacs--stat-table (root)
+  "One `find -printf' pass: hash ABSOLUTE PATH -> (MTIME . SIZE) for every
+file under ROOT.  Returns (TABLE . REASON); TABLE is NIL whenever the
+listing cannot be trusted, which means \"validate every file per-file\",
+never \"nothing changed\".
+
+Distrust conditions, each logged with its reason:
+  - `find' exits non-zero, or signals
+  - no output at all
+  - a line that does not parse as PATH/TAB/TIME/TAB/SIZE
+  - fewer files listed than the index already knows about, which means the
+    listing is incomplete and trusting it would silently drop units
+
+ROOT is expanded to an absolute path and `default-directory' is set
+explicitly, so the listing cannot silently come back empty because the
+process was looking at the wrong directory.
+
+MTIME is truncated to whole seconds deliberately: the index stores
+`(nth 5 (file-attributes ...)', integer seconds.  Comparing at find's
+native float resolution would mark every file changed and force the
+fallback forever; truncating keeps the trust model at exactly the
+resolution it has always had."
+  (let* ((root (file-name-as-directory (expand-file-name root)))
+         (default-directory (file-name-as-directory default-directory))
+         (out (generate-new-buffer " *cyberdeck-stat-table*"))
+         (status nil)
+         (signal-msg nil))
+    (unwind-protect
+        (with-current-buffer out
+          (condition-case nil
+              (setq status (call-process "find" nil t nil root
+                                        "-type" "f"
+                                        "-printf" "%p\t%T@\t%s\n"))
+            (error (setq signal-msg (error-message-string e))))
+          (cond
+           (signal-msg
+            (setq cyberdeck-emacs--stat-table nil)
+            (list nil (format "find signalled: %s" signal-msg)))
+           ((not (eq status 0))
+            (setq cyberdeck-emacs--stat-table nil)
+            (list nil (format "find exit=%s" status)))
+           (t
+            (let ((h (make-hash-table :test 'equal))
+                  (count 0)
+                  (junk 0))
+              (goto-char (point-min))
+              (while (not (eobp))
+                (let* ((line (buffer-substring-no-properties
+                              (line-beginning-position) (line-end-position)))
+                       (parts (split-string line "\t" t)))
+                  (if (and (= (length parts) 3)
+                           (string-match-p "\\`[0-9.]+\\'" (nth 1 parts)))
+                      (progn
+                        (puthash (car parts)
+                                 (cons (truncate (string-to-number (nth 1 parts)))
+                                       (string-to-number (nth 2 parts)))
+                                 h)
+                        (setq count (1+ count)))
+                    (setq junk (1+ junk)))
+                (forward-line 1))
+              (cond
+               ((zerop count)
+                (setq cyberdeck-emacs--stat-table nil)
+                (list nil "find produced no output"))
+               ((> junk 0)
+                (setq cyberdeck-emacs--stat-table nil)
+                (list nil (format "%d unparsable line(s)" junk)))
+               ((< count (hash-table-count cyberdeck-emacs--discovery-index))
+                (setq cyberdeck-emacs--stat-table nil)
+                (list nil (format "listing has %d file(s), index knows %d"
+                                  count
+                                  (hash-table-count
+                                   cyberdeck-emacs--discovery-index))))
+               (t
+                (setq cyberdeck-emacs--stat-table h)
+                (list t nil))))))))
+      (kill-buffer out))))
+
+(defun cyberdeck-emacs-stage-rescan ()
+  "Force a full rescan of every unit file.
+Deletes the on-disk discovery index, clears every session memo, and
+re-runs discovery.  Use when the index is suspected stale and a boot
+would otherwise trust it: after an external bulk edit, a branch switch,
+or a restore that rewrote mtimes."
+  (interactive)
+  (let ((idx (cyberdeck-emacs-discovery-index-file)))
+    (when (file-exists-p idx) (delete-file idx))
+    (setq cyberdeck-emacs--discovery-loaded nil
+          cyberdeck-emacs--index-verified nil
+          cyberdeck-emacs--discovery-dirty nil)
+    (clrhash cyberdeck-emacs--discovery-index)
+    (clrhash cyberdeck-emacs--units-cache)
+    (clrhash cyberdeck-emacs--props-cache)
+    (clrhash cyberdeck-emacs--title-cache)
+    (clrhash cyberdeck-emacs--truename-cache)
+    (clrhash cyberdeck-emacs--sig-cache)
+    (setq cyberdeck-emacs--s2-dirty-files nil)
+    (setq cyberdeck-emacs--s2-boot-files nil)
+    (message "stage-rescan: index dropped, memos cleared -- next boot does a full scan")))
 
 (defun cyberdeck-emacs-get-files (extension directory)
   "Discover files with tagged headings, ordered by unit topology.
@@ -1502,6 +2236,30 @@ with explicit :host/:repo); record an error and return nil otherwise."
                        (error-message-string err)))
      nil)))
 
+(defun cyberdeck-emacs--straight-preface (body)
+  "Turn a `:STRAIGHT:' recipe body into a `straight-use-package' call.
+The recipe is a melpa-style list, e.g.
+  (interleave :type git :host github :repo \"llcc/interleave\")
+which becomes
+  (straight-use-package \'interleave :type git :host github :repo \"llcc/interleave\")
+
+leaf-keywords' `:straight' keyword is NOT this: it maps every element of
+its value to `(straight-use-package \'ELM)', so it wants a list of package
+NAMES.  Handing it a recipe emitted one call per recipe element —
+(straight-use-package \'interleave), (straight-use-package \':type),
+(straight-use-package \'git) — and the block died in leaf's
+`:leaf-protect' handler, which is exactly the \"Error in `interleave'
+block: void: lambda\" warning, once per such unit.  Returns nil when the
+body does not read as a recipe, so a malformed one is skipped rather
+than emitted."
+  (condition-case nil
+      (let ((form (car (read-from-string body))))
+        (when (and (consp form) (symbolp (car form)) (cdr form))
+          (format "(straight-use-package '%s %s)"
+                  (car form)
+                  (mapconcat #'prin1-to-string (cdr form) " "))))
+    (error nil)))
+
 (defun cyberdeck-emacs-build-package-string (package-name package file)
   (let* ((package-macro (pcase cyberdeck-emacs-package-method
                           ('leaf "leaf") ('use-package! "use-package!")
@@ -1513,18 +2271,29 @@ with explicit :host/:repo); record an error and return nil otherwise."
                  (lambda (key)
                    (unless (eq key :package)
                      (when-let* ((entry (plist-get package key)))
-                       (format "\n  %s\n%s" key
-                               (cyberdeck-emacs-indent
-                                (string-join
-                                 (mapcar (lambda (part)
-                                           (if (member key
-                                                 cyberdeck-emacs-condition-case-keywords)
+                       ;; :STRAIGHT: holds a recipe, not a leaf keyword
+                       ;; value: emit it as a :preface straight call.
+                       (if (eq key :straight)
+                           (let ((pf (mapcar #'cyberdeck-emacs--straight-preface
+                                             (mapcar (lambda (part)
+                                                       (plist-get part :body))
+                                                     entry))))
+                             (when pf
+                               (format "\n  :preface\n%s"
+                                       (cyberdeck-emacs-indent
+                                        (string-join (delq nil pf) "\n") 2))))
+                         (format "\n  %s\n%s" key
+                                 (cyberdeck-emacs-indent
+                                  (string-join
+                                   (mapcar (lambda (part)
+                                             (if (member key
+                                                       cyberdeck-emacs-condition-case-keywords)
                                                (cyberdeck-emacs-wrap-in-condition
                                                 file part package key)
                                              (plist-get part :body)))
-                                         entry)
-                                 "\n")
-                                2)))))
+                                           entry)
+                                   "\n")
+                                  2))))))
                  keys))))
     (string-trim-right
      (concat (format "(%s %s" package-macro package-name)
@@ -2055,10 +2824,13 @@ the (possibly slow) load, and `--unit-load' uses it as the match."
           (cyberdeck-emacs--cache-read (nth 2 paths)) ph)
           t)))
 
-(defun cyberdeck-emacs--unit-aiu-loaded (file parts)
+(defun cyberdeck-emacs--unit-aiu-loaded (file parts &optional unit tier)
   "Record package statuses + DEFINED-but-VOID checks after a compiled
 load, mirroring `cyberdeck-emacs--eval-parts' diagnostics so loaded
-units report exactly like evaluated ones."
+units report exactly like evaluated ones.
+UNIT and TIER are diagnostic only: when a VOID fires the message names
+the check (unit-load), the file, the tier, the cache id and whether the
+source has emacs-lisp blocks.  No behaviour change."
   (dolist (part parts)
     (let ((body (plist-get part :body)))
       (when (eq (plist-get part :kind) 'package)
@@ -2068,8 +2840,14 @@ units report exactly like evaluated ones."
                  (not (fboundp (intern (match-string 1 body)))))
         (cyberdeck-emacs-record-error
          :level 'part :file file
-         :message (format "%s defined but VOID — nested inside another form"
-                          (match-string 1 body)))))))
+         :message (format "[unit-load] %s defined but VOID — file:%s tier:%s id:%s src-blocks:%s"
+                          (match-string 1 body) file (or tier "?")
+                          (if unit
+                              (condition-case nil
+                                  (cyberdeck-emacs--unit-elc-id file unit)
+                                (error "?"))
+                            "?")
+                          (if parts "yes" "no")))))))
 
 (defun cyberdeck-emacs--check-unit-parens (file unit parts)
   "Scan UNIT's concatenated PARTS text with scan-sexps.
@@ -2248,15 +3026,15 @@ before any load/compile/eval."
          (straight-current-profile
           (or profile (and (boundp 'straight-current-profile)
                            straight-current-profile)))
-         (load-it (lambda ()
+         (load-it (lambda (tier)
                     (load elc nil t)
-                    (cyberdeck-emacs--unit-aiu-loaded file parts))))
+                    (cyberdeck-emacs--unit-aiu-loaded file parts unit tier))))
     (push id cyberdeck-emacs--unit-elc-live-ids)
     (cond
      ((and (not force)
            (cyberdeck-emacs--unit-cached-p file unit parts))
       (condition-case err
-          (progn (funcall load-it) 'loaded)
+          (progn (funcall load-it 'loaded) 'loaded)
         (error
          (cyberdeck-emacs-record-error
           :level 'file :file file
@@ -2285,7 +3063,7 @@ before any load/compile/eval."
                     (progn
                       (cyberdeck-emacs--unit-state-write
                        statep 'compiled ph)
-                      (funcall load-it)
+                      (funcall load-it 'compiled)
                       'compiled)
                   (error
                    (cyberdeck-emacs-record-error
@@ -2465,10 +3243,41 @@ compiled, in completion order."
   (let* ((discovered (cyberdeck-emacs--ordered-units
                       "[^./]+$" (cyberdeck-emacs-get-org-directory)
                       progress-fn))
-         (units (car discovered))
+         ;; Staging: split once, here, so every count below covers only
+         ;; what actually runs. With no :stage: tag anywhere the S1 half is
+         ;; `discovered' unchanged and nothing downstream can tell.
+         (partition (and discovered
+                         (or (cyberdeck-emacs--partition-stages
+                              (car discovered))
+                             (cons nil nil))))
+         (units (or (car partition) '()))
+         (s2 (cdr partition))
          (compiled '()) (pulled '())
          (current 0) (total (length units))
          (paren-errors 0) (void-errors 0))
+    ;; Refuse to come up empty.  A scanner that stops seeing
+    ;; `:EMACS_MECHANISM:' yields an empty unit list, and an empty list
+    ;; would otherwise boot a silently bare Emacs: no error, no warning,
+    ;; nothing but missing keymaps.  Anything found empty, or a batch of
+    ;; fresh scans that lost units, stops here where the cause is visible.
+    (when (or (null discovered)
+              (null (car discovered))
+              cyberdeck-emacs--scan-regressions)
+      (let ((why (cond ((null discovered) "discovery returned nothing")
+                       ((null (car discovered))
+                        "discovery found zero units")
+                       (t (format "%d file(s) lost units on a fresh scan: %s"
+                                  (length cyberdeck-emacs--scan-regressions)
+                                  (mapconcat
+                                   (lambda (r)
+                                     (format "%s (%d->%d)"
+                                             (file-name-nondirectory (car r))
+                                             (nth 1 r) (nth 2 r)))
+                                   cyberdeck-emacs--scan-regressions
+                                   ", "))))))
+        (setq cyberdeck-emacs--scan-regressions nil)
+        (signal 'error
+                (format "cyberdeck-emacs: refusing to boot on a broken scan — %s. Tag headlines with :EMACS_MECHANISM: and re-run." why))))
     ;; Discovery is done: the unit loop below is compilation.
     (setq cyberdeck-emacs--boot-phase :compiling)
     ;; Position of the last dashboard-group unit: the dashboard opens
@@ -2536,6 +3345,24 @@ compiled, in completion order."
              (signal (car err) (cdr err)))
             (push (list (- (float-time) t0) file 'error)
                   cyberdeck-emacs--unit-times))))))
+     ;; S1 is done: everything below is on-demand work. Mark the moment
+     ;; so boot time splits into discovery, the S1 loop, and the rest.
+     (when (fboundp 'my/boot-mark) (my/boot-mark "s1-end"))
+     (when (> (length s2) 0)
+       (let* ((staged (cyberdeck-emacs--register-s2-autoloads s2))
+              (skipped (length cyberdeck-emacs--s2-clobber-skips)))
+         (message "cyberdeck-emacs: %d unit(s) staged S2 for first use (%s)"
+                  staged
+                  (if (zerop skipped)
+                      "no symbol collisions"
+                    (format "%d symbol(s) left alone: a real function already owns the name"
+                            skipped)))
+         (dolist (pair cyberdeck-emacs--s2-clobber-skips)
+           (message "cyberdeck-emacs:   %s keeps its real function (declared by %s:%s)"
+                    (car pair)
+                    (file-name-nondirectory (or (plist-get (cdr pair) :file) "?"))
+                    (or (plist-get (cdr pair) :start-line) 1)))
+         (setq cyberdeck-emacs--s2-clobber-skips nil)))
      (cyberdeck-emacs--prune-elc-cache)
      (when-let ((log (get-buffer "*Compile-Log*")))
        ;; One pointer in the warnings list, not an error: warnings live
@@ -2558,14 +3385,52 @@ compiled, in completion order."
         (format "%d void function(s) — check nesting in listed files"
                 void-errors)
         :warning)))
-     ;; The loop kills *Warnings* at start; on a clean run nothing
-     ;; recreates it and the buffer looks "gone". Always leave one
-     ;; behind so it is switchable, with a clean bill when empty.
-     (unless (get-buffer "*Warnings*")
-       (with-current-buffer (get-buffer-create "*Warnings*")
-         (let ((inhibit-read-only t))
-           (insert "cyberdeck-emacs: clean — no errors, no warnings.\n"))))
+      ;; The loop kills *Warnings* at start; on a clean run nothing
+      ;; recreates it and the buffer looks "gone". Always leave one
+      ;; behind so it is switchable.  The bill covers the UNIT LOOP only:
+      ;; timers, dashboard and straight report afterwards, below this line,
+      ;; so a whole-boot "clean" here reads as a lie the moment they do.
+      (unless (get-buffer "*Warnings*")
+        (with-current-buffer (get-buffer-create "*Warnings*")
+          (let ((inhibit-read-only t))
+            (insert "cyberdeck-emacs: unit loop clean \u2014 no errors, no warnings recorded during unit loading.\nPost-boot phases (timers, dashboard, straight) report below this line.\n"))))
      (nreverse compiled)))
+
+(defun cyberdeck-emacs--unit-loaded-state (unit)
+  "How UNIT is (or is not) in memory: \\='s2-pending, \\='s2-loaded or \\='s1."
+  (cond ((assq (cyberdeck-emacs--unit-key unit) cyberdeck-emacs--s2-on-demand)
+         's2-loaded)
+        ((eq (cyberdeck-emacs--stage-of-unit unit) 'S2) 's2-pending)
+        (t 's1)))
+
+(cl-defun cyberdeck-emacs-s2-status (&optional (verbose nil))
+  "Report the stage split and whether each unit is in memory.
+Non-interactive with VERBOSE nil: a summary.  Interactive, or VERBOSE
+non-nil: one line per unit as \\='FILE:LINE  STAGE  STATE  TITLE'.
+Only meaningful after a boot; with no :stage: tag this prints that every
+unit is S1, which is the honest answer, not a failure."
+  (interactive "P")
+  (let* ((ordered (car (cyberdeck-emacs--ordered-units
+                        "[^./]+$" (cyberdeck-emacs-get-org-directory) nil)))
+         (s0 (cl-count 'S0 ordered :key #'cyberdeck-emacs--stage-of-unit
+                       :test #'eq))
+         (s1 (cl-count nil ordered :key #'cyberdeck-emacs--stage-of-unit
+                       :test #'eq))
+         (s2 (- (length ordered) s1))
+         (staged (length cyberdeck-emacs--s2-units))
+         (on-demand (length cyberdeck-emacs--s2-on-demand)))
+    (if verbose
+        (dolist (u ordered)
+          (message "%s:%s  %s  %s  %s"
+                   (file-name-nondirectory (or (plist-get u :file) "?"))
+                   (or (plist-get u :start-line) 1)
+                   (cyberdeck-emacs--stage-of-unit u)
+                   (cyberdeck-emacs--unit-loaded-state u)
+                   (or (plist-get u :title) "")))
+      (message "cyberdeck-emacs: %d unit(s) — S0 %d, S1 %d, S2 %d (staged %d, loaded on demand %d)"
+               (length ordered) s0 s1 s2 staged on-demand))
+    (not (zerop s2))))
+
 
 (defun cyberdeck-emacs-aggregate-directory (output-file)
   "Concatenate every tagged file's raw contents into OUTPUT-FILE."
@@ -3052,6 +3917,54 @@ recompile.  With FORCE (prefix argument) recompile everything."
     (remove-hook 'after-save-hook #'cyberdeck-emacs-preview t)))
 
 
+(defcustom cyberdeck-emacs-boot-mode 'full
+  "Boot mode when no prompt answer applies: `full' or `staged'.
+Full ignores stage tags for the boot (every unit loads as S1); the
+index keeps its :stage values untouched."
+  :type '(choice (const full) (const staged)) :group 'cyberdeck-emacs)
+
+(defcustom cyberdeck-emacs-boot-prompt-timeout 4
+  "Seconds to wait for a boot-mode key.  Nil means never ask."
+  :type '(choice (integer :tag "Seconds") (const :tag "Never ask" nil))
+  :group 'cyberdeck-emacs)
+
+(defvar cyberdeck-emacs--boot-ignore-stages nil
+  "Non-nil when this boot ignores stage tags (full mode).  Set once by
+`cyberdeck-emacs--prompt-boot-mode' before discovery; read by the file
+partition and the unit partition.  Never persisted.")
+
+(defun cyberdeck-emacs--prompt-boot-mode ()
+  "Ask staged/full/rescan unless this boot must not be interrupted.
+Skips (uses the default) in batch, on daemons, when the timeout is
+nil, and on restart-emacs reboots (see the advice below, which passes
+a sentinel through the re-exec environment).  Returns the mode and
+records it for the boot."
+  (setq cyberdeck-emacs--boot-ignore-stages nil)
+  (let ((mode cyberdeck-emacs-boot-mode))
+    (unless (or noninteractive (daemonp)
+                (null cyberdeck-emacs-boot-prompt-timeout)
+                (getenv "CYBERDECK_RESTART"))
+      (let ((k (read-char-exclusive
+                (format "Boot: [s]taged / [f]ull (%ss, default %s)"
+                        cyberdeck-emacs-boot-prompt-timeout
+                        cyberdeck-emacs-boot-mode)
+                nil cyberdeck-emacs-boot-prompt-timeout)))
+        (cond ((eq k ?s) (setq mode 'staged))
+              ((eq k ?f) (setq mode 'full))
+              ((eq k ?r)
+               (cyberdeck-emacs-stage-rescan)
+               (setq mode 'full)))))
+    (when (getenv "CYBERDECK_RESTART")
+      (setenv "CYBERDECK_RESTART" nil))
+    (when (eq mode 'full)
+      (setq cyberdeck-emacs--boot-ignore-stages t))
+    mode))
+
+(with-eval-after-load 'restart-emacs
+  (advice-add 'restart-emacs :before
+              (lambda (&rest _)
+                (setenv "CYBERDECK_RESTART" "1"))))
+
 (defvar fatal nil "Non-nil when boot throws an error.")
 
 (defvar cyberdeck-emacs--boot-t0 nil "Boot start time for dashboard.")
@@ -3072,6 +3985,7 @@ whether or not files were passed on the command line."
    (cyberdeck-emacs-errors-clear-boot-state)
    (when cyberdeck-emacs-mode-line-indicator
      (cyberdeck-emacs-doctor-indicator-mode 1))
+   (cyberdeck-emacs--prompt-boot-mode)
    (message "AIU Cyberdeck: reading modules/ …")
    (condition-case err
        ;; Warning capture during boot comes from the foundation
@@ -3102,17 +4016,58 @@ whether or not files were passed on the command line."
                 (format " (%d third-party package warning(s) filtered)"
                         cyberdeck-emacs--third-party-warning-count))))
    ;; Void-defun sweep: verify critical functions actually exist.
+   ;; Diagnostic only: when one is void the message names the check
+   ;; (sweep), the defining unit's file, its tier this boot, its cache id
+   ;; and whether its source has emacs-lisp blocks.  The file search below
+   ;; runs only on failure, never on a clean boot.  No behaviour change:
+   ;; still a warning, same type, same conditions.
    (dolist (check
             '(("my/cyberdeck-org-prompt--ask" . "org-prompts.org")
               ("my/cyberdeck-collect-prompts" . "prompt-engine.org")
               ("my/cyberdeck-aiu-runs-run" . "AIU Runs.org")
-                              ("cyberdeck-keyboard-define-keys" . "engine/state-machine.org")))
+                              ("biomechanical-input-interface-define-keys" . "engine/state-machine.org")))
      (unless (fboundp (intern (car check)))
-       (display-warning
-        'cyberdeck-emacs
-        (format "CRITICAL: %s is VOID — check %s for paren/nesting issues"
-                (car check) (cdr check))
-        :warning))))
+       (let* ((name (car check))
+              (found nil)
+              (tier "?"))
+         (catch 'hit
+           (dolist (u (append cyberdeck-emacs--s1-units
+                             cyberdeck-emacs--s2-units))
+             (let ((f (plist-get u :file)))
+               (when (and f (stringp f))
+                 (let ((parts (condition-case nil
+                                  (car (cyberdeck-emacs--compile-unit-parts
+                                        f u))
+                                (error nil))))
+                   (when (and parts
+                              (catch 'has
+                                (dolist (p parts)
+                                  (let ((b (plist-get p :body)))
+                                    (when (and b (string-match-p (concat "(defun " (regexp-quote name)) b))
+                                      (throw 'has t))))
+                                nil))
+                     (setq found u)
+                     (throw 'hit t)))))))
+         (when found
+           (let ((f (plist-get found :file)))
+             (dolist (t3 cyberdeck-emacs--unit-times)
+               (when (equal (nth 1 t3) f)
+                 (setq tier (nth 2 t3))))))
+         (display-warning
+          'cyberdeck-emacs
+          (format "[sweep] CRITICAL: %s is VOID — file:%s tier:%s id:%s src-blocks:%s — check %s for paren/nesting issues"
+                  name
+                  (or (and found (plist-get found :file)) "?")
+                  tier
+                  (if found
+                      (condition-case nil
+                          (cyberdeck-emacs--unit-elc-id
+                           (plist-get found :file) found)
+                        (error "?"))
+                    "?")
+                  (if found "yes" "unknown")
+                  (cdr check))
+          :warning)))))
    ;; Paren-issue detector.
    (dolist (e (cyberdeck-emacs-errors-list))
      (when (and (cyberdeck-emacs-error-entry-p e)
@@ -3166,20 +4121,34 @@ whether or not files were passed on the command line."
        (error
         (message "cyberdeck-emacs: dashboard error %s — see *Messages*"
                  (error-message-string dash-err))))
-     ;; Status moves to the minibuffer now that boot logging is done:
-     ;; enabling here (never in a unit) keeps *Messages* complete
-     ;; through the whole boot, and the done message below shows
-     ;; inline in the new stacked bar.
-     (condition-case nil
-         (when (fboundp 'mini-modeline-mode)
-           (mini-modeline-mode 1))
-       (error nil))
-     ;; Done: say so in the echo area (minibuffer), last of all.
+     ;; Done: say so in the echo area.  This comes BEFORE the cosmetic
+     ;; modeline switch below, deliberately: mini-modeline-mode 1 has been
+     ;; observed ending the load outright, and a boot that has already
+     ;; loaded every unit must say so before anything optional runs.  That
+     ;; ordering bug is why "AIU Contexts complete" had not printed, and
+     ;; boot-times.log had not been written, since 2026-10-01.
      (message "AIU Cyberdeck: AIU Contexts complete — %d units, %d error(s), %d warning(s)%s"
               (length cyberdeck-emacs--unit-times)
               (length (cyberdeck-emacs-errors-list))
               (length (cyberdeck-emacs-warnings-list))
-              (if fatal " (BOOT THREW — see *Warnings*)" ""))))
+              (if fatal " (BOOT THREW — see *Warnings*)" ""))
+     ;; Status moves to the minibuffer now that boot logging is done:
+     ;; enabling here (never in a unit) keeps *Messages* complete
+     ;; through the whole boot, and the done message above shows
+     ;; inline in the new stacked bar.  Cosmetic only, and the last
+     ;; thing boot does.
+     ;; Handler is `t', NOT `error'.  A cosmetic modeline must never be
+     ;; able to end the boot, and `error' does not cover every way that
+     ;; can happen: a `quit', a non-error value thrown as a signal, or an
+     ;; error raised from a C-level caller all escape it.  Observed
+     ;; effect of that escape: the load stopped here, `after-init-hook'
+     ;; never fired, and so my/boot-report never wrote boot-times.log
+     ;; (frozen since 2026-10-01).  Catching everything here costs
+     ;; nothing — the only thing after this point is redisplay.
+     (condition-case nil
+         (when (fboundp 'mini-modeline-mode)
+           (mini-modeline-mode 1))
+       (t nil))))
 
 (provide 'cyberdeck-emacs)
 
