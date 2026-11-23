@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Opencode-DCP/opencode-dynamic-context-pruning/master/dcp.schema.json",
+  // The owner, 2026-10-20: never use compression on this phone. The
+  // compress tool breaks the session — the server restarts mid-call and
+  // the work in flight is lost. The tool is denied, not merely unused.
+  "compress": {
+    "permission": "deny"
+  }
+}

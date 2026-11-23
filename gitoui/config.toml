@@ -1,0 +1,25 @@
+[core.option]
+date_time_format = "ddmmyyyy_hhmm"
+date_time_local = true
+github_avatars = true
+graph_renderer = "auto"
+graph_style = "smooth"
+graph_width = "auto"
+initial_selection = "latest"
+order = "chrono"
+syntax_theme = "Monokai"
+theme = "Monokai Pro"
+
+[core.search]
+fuzzy = false
+ignore_case = false
+regex = false
+
+[ui.common]
+conflict_view = "three-pane"
+diff_mode = "enhanced"
+mouse_enabled = true
+rebase_view = "split"
+
+[ui.list]
+graph_enabled = true

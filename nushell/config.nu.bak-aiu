@@ -1,0 +1,162 @@
+# substrate (core layer)
+source "~/.config/nushell/modules/substrate/general.nu"
+source "~/.config/nushell/modules/substrate/theme.nu"
+source "~/.config/nushell/modules/substrate/plugins.nu"
+source "~/.config/nushell/modules/substrate/completion.nu"
+
+
+source "~/.config/nushell/modules/forms/keybindings/ttycmd.nu"
+
+# ManifoldOS — load order matters: roots before garden
+source "~/.config/nushell/modules/forms/scripts/workspace-vc-roots.nu"
+source "~/.config/nushell/modules/forms/scripts/ManifoldOS-Reshaping.nu"
+source "~/.config/nushell/modules/forms/scripts/ManifoldOS-Build.nu"
+source "~/.config/nushell/modules/forms/scripts/ManifoldOS-Weather.nu"
+
+# session / tools
+#source "~/.config/nushell/zellij.nu"
+source "~/.config/nushell/modules/forms/scripts/workspace-garden.nu"
+source "~/.config/nushell/modules/forms/scripts/zoxide.nu"
+
+source "~/.config/nushell/modules/forms/aliases/cli.nu"
+
+# external integrations
+# atuin init is generated on demand (atuin init nu > this file);
+# an empty placeholder keeps source working until then.
+source "~/.local/share/atuin/init.nu"
+
+$env.config.color_config = $light_theme
+
+# starship (guarded: skip when not installed)
+$env.NO_COLOR = "1"
+if ((which starship | length) > 0) {
+  starship init nu | save -f ($nu.data-dir | path join "vendor/autoload/starship.nu")
+}
+
+# PSLEEP style
+$env.PSLEEP_STYLE = "bar"
+source "~/.cargo/env.nu"
+
+# >>> splashboard >>>
+# Added by `splashboard install`. Safe to remove.
+# splashboard — render on new shell and on directory change
+$env.config = ($env.config? | default {})
+$env.config.hooks = ($env.config.hooks? | default {})
+$env.config.hooks.env_change = ($env.config.hooks.env_change? | default {})
+$env.config.hooks.env_change.PWD = (
+    $env.config.hooks.env_change.PWD?
+    | default []
+    | append {|before, after| if $before != null and $before != $after { ^splashboard --on-cd } }
+)
+^splashboard
+# <<< splashboard <<<
+
+
+# see: show a .aiu file in the terminal as a formatted page (tools/see/see.rkt)
+def see [file: path, --plain (-p)] {
+  let script = ($env.AIU_NOTATION_ROOT | path join tools see see.rkt)
+  let cols = (try { term size | get columns } catch { 80 })
+  let racket = "/root/home/shape/opt/racket-full/bin/racket"
+  with-env {LC_ALL: "C.UTF-8"} {
+    if $plain {
+      run-external $racket $script $file "--plain" "--width" ($cols | into string)
+    } else {
+      run-external $racket $script $file "--width" ($cols | into string)
+    }
+  }
+}
+
+
+
+# >>> aiu command (v4: tv picker with a formatted preview)
+# aiu: the everyday command for .aiu pages. With no file it opens tv to pick one.
+#   aiu see [FILE|FOLDER] [--plain]   show a page, formatted, in the terminal
+#   aiu open [FILE|FOLDER]            open a page in the editor named by AIU_EDITOR (else EDITOR)
+#   aiu check|render|parse|roundtrip [FILE|FOLDER]
+#   aiu pick [FOLDER]                 only print the chosen path
+# AIU_PICK_FIRST=1 skips tv and takes the first page (for scripts and checks).
+def aiu [cmd: string, target?: path, --plain (-p)] {
+  let root = $env.AIU_NOTATION_ROOT
+  let bin = ($root | path join notation target debug notation)
+  let cli = ($root | path join notation src entry cli.rkt)
+  let view = ($root | path join tools see see.rkt)
+  let racket = "/root/home/shape/opt/racket-full/bin/racket"
+  let known = ["check" "render" "parse" "roundtrip" "see" "open" "pick"]
+  if not ($cmd in $known) {
+    error make {msg: $"unknown command '($cmd)'. Use one of: ($known | str join ' ')"}
+  }
+
+  # find the page: a file given on the command line, or one chosen in tv
+  mut file = ""
+  if $target != null {
+    let kind = ($target | path type)
+    if $kind == "" {
+      error make {msg: $"no such file or folder: ($target)"}
+    }
+    if $kind == "file" {
+      $file = $target
+    }
+  }
+  if $file == "" {
+    let dir = (if $target != null { $target } else { $env.PWD })
+    let all = (do { cd $dir; glob **/*.aiu | where {|p| not ($p | str contains "/target/") and not ($p | str contains "/.git/")} | sort })
+    if ($all | is-empty) {
+      print $"no .aiu pages found under ($dir)"
+      return
+    }
+    if (($env.AIU_PICK_FIRST? | default "") != "") {
+      $file = ($all | first)
+    } else {
+      if (which tv | is-empty) {
+        error make {msg: "tv (television) is not on PATH. Install it, or give a file: aiu see FILE"}
+      }
+      let cols = (try { term size | get columns } catch { 80 })
+      let pw = ([((($cols * 80) // 100) - 4) 30] | math max)
+      let preview_sh = ($root | path join tools see preview.sh)
+      let source = 'print (glob **/*.aiu | where {|p| not ($p | str contains "/target/") and not ($p | str contains "/.git/")} | sort | str join "\n")'
+      let preview = $"bash '($preview_sh)' '{}' ($pw)"
+      let out = (try {
+        do { cd $dir; ^tv --source-command $source --source-display '{split:/:-1}' --source-output "{}" --preview-command $preview --preview-size 80 } | str trim
+      } catch {|e|
+        if not ($e.msg | str contains "non-zero") { print $"tv failed: ($e.msg)" }
+        ""
+      })
+      if ($out | is-empty) {
+        print "nothing chosen"
+        return
+      }
+      $file = ($out | lines | first)
+    }
+  }
+  let f = $file
+
+  # do the work
+  if $cmd == "pick" {
+    print $f
+  } else if $cmd == "see" {
+    let cols = (try { term size | get columns } catch { 80 })
+    with-env {LC_ALL: "C.UTF-8"} {
+      if $plain {
+        run-external $racket $view $f "--plain" "--width" ($cols | into string)
+      } else {
+        run-external $racket $view $f "--width" ($cols | into string)
+      }
+    }
+  } else if $cmd == "open" {
+    let ed = ($env.AIU_EDITOR? | default ($env.EDITOR? | default ""))
+    if ($ed | is-empty) {
+      error make {msg: "no editor set. When your editor exists, set AIU_EDITOR to its command in your Nu env file. Until then you can set EDITOR."}
+    }
+    let parts = ($ed | split row " " | where {|p| $p != ""})
+    run-external ($parts | first) ...($parts | skip 1) $f
+  } else if $cmd == "check" {
+    with-env {LC_ALL: "C.UTF-8", AIU_NOTATION_BIN: $bin} {
+      run-external $racket $cli "check" $f
+    }
+  } else {
+    with-env {LC_ALL: "C.UTF-8"} {
+      run-external $bin $cmd $f
+    }
+  }
+}
+# <<< aiu command

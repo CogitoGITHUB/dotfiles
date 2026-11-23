@@ -54,3 +54,13 @@ $env.EDITOR = "emacs"
 
 $env.XDG_RUNTIME_DIR = $"/run/user/(id -u | str trim)"
 $env.ZELLIJ_SOCKET_DIR = $"($env.HOME)/.cache/zellij"
+
+# --- Racket ---
+# $env.PATH = ($env.PATH | append $"($env.HOME)/opt/racket/bin")
+$env.CARGO_INCREMENTAL = "0"
+
+$env.AIU_NOTATION_BIN = ($env.HOME | path join "aiu-cargo-target" "debug" "notation")
+
+$env.AIU_NOTATION_ROOT = "/root/home/shape/Ætherion/universe/galaxy/solar-system/planets/earth/computer-science/operating-systems/linux/AIU-ECOSYSTEM/AIU NOTATION/notation system"
+$env.PATH = ($env.PATH | where {|p| $p != $"($env.HOME)/opt/racket/bin" } | prepend $"($env.HOME)/opt/racket-full/bin")
+$env.PLTCOMPILEDROOTS = ($env.HOME | path join "aiu-compiled")

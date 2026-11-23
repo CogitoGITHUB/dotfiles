@@ -4,17 +4,15 @@
     {
       "id": "w1T",
       "custom_name": null,
-      "identity_cwd": "/root/home/shape",
+      "identity_cwd": "/root/home/shape/Subnet",
       "public_pane_numbers": {
-        "16": 26,
         "1": 1
       },
-      "next_public_pane_number": 28,
+      "next_public_pane_number": 59,
       "public_tab_numbers": [
-        1,
-        23
+        1
       ],
-      "next_public_tab_number": 25,
+      "next_public_tab_number": 56,
       "tabs": [
         {
           "custom_name": "opencode",
@@ -23,26 +21,12 @@
           },
           "panes": {
             "1": {
-              "cwd": "/root/home/shape"
+              "cwd": "/root/home/shape/Subnet"
             }
           },
           "zoomed": false,
           "focused": 1,
           "root_pane": 1
-        },
-        {
-          "custom_name": null,
-          "layout": {
-            "Pane": 16
-          },
-          "panes": {
-            "16": {
-              "cwd": "/root/home/shape/Subnet"
-            }
-          },
-          "zoomed": false,
-          "focused": 16,
-          "root_pane": 16
         }
       ],
       "active_tab": 0

@@ -1,5 +1,7 @@
 {
   "$schema": "https://opencode.ai/tui.json",
   "theme": "shape-white",
-  "plugin": []
+  "plugin": [
+    "opencode-supermemory@latest"
+  ]
 }

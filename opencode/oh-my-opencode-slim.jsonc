@@ -2,48 +2,53 @@
   "$schema": "https://unpkg.com/oh-my-opencode-slim@latest/oh-my-opencode-slim.schema.json",
   // Full-power but phone-tuned. Active preset: termux.
   // Models use opencode/* IDs from `opencode models` (Console auth).
-  // Cheap minis for scout/fix, strong for orchestrate/review.
+  // 2026-10-17: account ran out of funds — paid models (gpt-5.5, claude-sonnet-5-5,
+  // gpt-5.4-mini, gemini-3.5-flash-lite) fail with "Insufficient account funds"
+  // and stop every run/subagent. All roles now use free opencode/*-free models
+  // with a fallback chain: first entry = primary, later entries = tried on
+  // repeated provider errors (see "fallback" below). Paid setup is backed up at
+  // /tmp/opencode/backup-oh-my-opencode-slim.jsonc.20261017 — restore after top-up.
   "preset": "termux",
   "presets": {
     "termux": {
       "orchestrator": {
-        "model": "opencode/gpt-5.5",
-        "variant": "high",
+        "model": ["opencode/deepseek-v4.1-flash-free", "opencode/nemotron-3-ultra-free"],
         "skills": ["*"],
         "mcps": ["*"]
       },
       "oracle": {
-        "model": "opencode/claude-sonnet-5-5",
-        "variant": "high",
+        "model": ["opencode/nemotron-3-ultra-free", "opencode/deepseek-v4.1-flash-free"],
         "skills": ["simplify", "verification-planning", "reflect"],
         "mcps": []
       },
       "librarian": {
-        "model": "opencode/gpt-5.4-mini",
-        "variant": "low",
+        "model": ["opencode/glm-5.3-flash-free", "opencode/longcat-2.5-preview-free"],
         "skills": [],
         "mcps": ["context7", "gh_grep"]
       },
       "explorer": {
-        "model": "opencode/gemini-3.5-flash-lite",
-        "variant": "low",
+        "model": ["opencode/mimo-v2.6-flash-free", "opencode/glm-5.3-flash-free"],
         "skills": [],
         "mcps": []
       },
       "designer": {
         // TTY-only phone: rarely needed, keep cheap
-        "model": "opencode/gpt-5.4-mini",
-        "variant": "medium",
+        "model": ["opencode/nemotron-3.5-super-vl-free", "opencode/glm-5.3-flash-free"],
         "skills": [],
         "mcps": []
       },
       "fixer": {
-        "model": "opencode/gpt-5.4-mini",
-        "variant": "high",
+        "model": ["opencode/deepseek-v4.1-flash-free", "opencode/glm-5.3-flash-free"],
         "skills": [],
         "mcps": []
       }
     }
+  },
+  // Resilience: retry the current model maxRetries times, then advance down that
+  // agent's model chain instead of stopping the session.
+  "fallback": {
+    "enabled": true,
+    "maxRetries": 3
   },
   // TTY-only phone: observer (vision) disabled saves RAM/context.
   // Re-enable with "disabled_agents": [] + vision model if needed.
@@ -52,16 +57,14 @@
   "disabled_skills": ["guix"],
   "agents": {
     "elisp-reviewer": {
-      "model": "opencode/gpt-5.5",
-      "variant": "high",
+      "model": ["opencode/deepseek-v4.1-flash-free", "opencode/nemotron-3-ultra-free"],
       "prompt": "You review Emacs Org/Elisp units for Subnet Cyberdeck loader compliance. Check: basename has no dot, not under .git/admin/WIP, level-1 heading tagged :EMACS_MECHANISM:, property drawer immediately after heading with :ID:, :MM_PARENT: (parent ID not title/path), :MM_ORDER: float. Chainless units sort by path so moves change load order. Never edit ~/.config/emacs/*.el build artifacts. Return concise findings with file:line refs.",
       "orchestratorPrompt": "Delegate to @elisp-reviewer for Cyberdeck-Emacs unit changes, AIU-Frame Org edits, loader ordering, or :EMACS_MECHANISM: tag/drawer issues. Do not use for universe/ knowledge prose or routine implementation.",
       "skills": ["emacs", "neomacsclient", "git"],
       "mcps": []
     },
     "nu-fixer": {
-      "model": "opencode/gpt-5.4-mini",
-      "variant": "high",
+      "model": ["opencode/deepseek-v4.1-flash-free", "opencode/glm-5.3-flash-free"],
       "prompt": "You fix Nushell scripts and one-liners for /usr/local/bin/nu on proot-Ubuntu/Termux. Prefer nu-native pipelines over bash-isms, handle Termux $PREFIX and proot path differences (/root/home/shape vs /data/data/com.termux/files/home). Return minimal diff-ready fixes.",
       "orchestratorPrompt": "Delegate to @nu-fixer for nushell errors, nu script changes, or shell quoting/pipeline bugs when the user runs nu. Do not use for Elisp review or codebase scouting.",
       "skills": ["nushell"],

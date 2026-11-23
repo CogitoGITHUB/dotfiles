@@ -3,18 +3,18 @@
 # unless you pass `--yes`, which backs it up as `settings.toml.bak` before rewriting.
 
 [theme]
-bg = "#ffffff"
-bg_subtle = "#ffffff"
+bg = "reset"
+bg_subtle = "reset"
 text = "#FFFFFF"
-text_secondary = "#FFFFFF"
-text_dim = "#FFFFFF"
+text_secondary = "#B0B0B0"
+text_dim = "#808080"
 panel_title = "#FFFFFF"
-panel_border = "#FFFFFF"
+panel_border = "#808080"
 status_ok = "#FFFFFF"
 status_warn = "#FFFFFF"
 status_error = "#FFFFFF"
 accent_today = "#FFFFFF"
-accent_event = "#FFFFFF"
-palette_series = ["#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF"]
-palette_heatmap = ["#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF"]
+accent_event = "#B0B0B0"
+palette_series = ["#FFFFFF", "#B0B0B0", "#808080", "#585858"]
+palette_heatmap = ["#303030", "#585858", "#808080", "#B0B0B0", "#FFFFFF"]
 

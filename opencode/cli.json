@@ -5,36 +5,57 @@
   },
   "session": {
     "sidebar": "hide",
-    "thinking": "show"
+    "thinking": "show",
+    "grouping": "auto",
+    "verbosity": "high",
+    "permissions": "autoaccept"
   },
   "animations": true,
   "tabs": {
     "enabled": true,
-    "layout": "horizontal"
+    "layout": "horizontal",
+    "mode": "on",
+    "indicators": "status"
   },
   "diffs": {
-    "view": "auto"
+    "view": "auto",
+    "wrap": "word",
+    "single": true
   },
   "scroll": {
-    "acceleration": true
+    "acceleration": true,
+    "speed": 6
   },
   "attention": {
     "enabled": true,
-    "volume": 0.9999999999999999
+    "volume": 0.9999999999999999,
+    "notifications": false,
+    "sound": false
   },
   "debug": {
     "devtools": false
   },
   "plugins": [
-    "@opencode-cockpit/status"
+    "@opencode-cockpit/status",
+    "/root/home/shape/.config/opencode/plugins/file-tree"
   ],
   "mini": {
-    "work_spinner": "block-shuttle",
+    "work_spinner": "grow-shrink",
     "mono": true,
-    "footer": "hide",
+    "footer": "show",
     "shell_output": "show",
     "tools": "show",
     "thinking": "show",
-    "turn_summary": "hide"
-  }
+    "turn_summary": "show"
+  },
+  "prompt": {
+    "paste": "full"
+  },
+  "leader": {
+    "timeout": 2500
+  },
+  "terminal": {
+    "copy": "select"
+  },
+  "highlights": false
 }
