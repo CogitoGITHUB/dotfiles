@@ -1,0 +1,19 @@
+roots = ["~/Action-Plan"]
+
+[appearance]
+compact = false
+dates = "relative"
+counts = true
+sidebar_width = 32
+tab_numbers = "always"
+
+[editor]
+keys = "emacs"
+autosave_ms = 500
+template = "# "
+wrap = true
+highlight = "color"
+width = 72
+align = "left"
+cursor = "drawn"
+blink = false

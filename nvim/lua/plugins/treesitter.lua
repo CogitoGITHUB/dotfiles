@@ -1,39 +1,33 @@
 -- /011 treesitter.lua
 return {
   'nvim-treesitter/nvim-treesitter',
-  build = ':TSUpdate',
   lazy = false,
-  config = function()
-    -- Check if treesitter is available
-    local status_ok, treesitter = pcall(require, 'nvim-treesitter.configs')
-    if not status_ok then
-      vim.notify('Treesitter not loaded yet. Please run :Lazy sync', vim.log.levels.WARN)
-      return
-    end
+  build = ':TSUpdate',
 
-    treesitter.setup({
-      ensure_installed = {
+  config = function()
+    require('nvim-treesitter').setup({
+      install_dir = vim.fn.stdpath('data') .. '/site',
+    })
+
+    local parsers = {
+      'lua', 'vim', 'vimdoc', 'query',
+      'python', 'javascript', 'typescript',
+      'html', 'css', 'json', 'yaml',
+      'bash', 'markdown', 'markdown_inline', 'latex',
+      'c', 'cpp', 'rust', 'go',
+    }
+
+    vim.api.nvim_create_autocmd('FileType', {
+      pattern = {
         'lua', 'vim', 'vimdoc', 'query',
         'python', 'javascript', 'typescript',
         'html', 'css', 'json', 'yaml',
-        'bash', 'markdown', 'latex',
+        'sh', 'markdown', 'tex',
         'c', 'cpp', 'rust', 'go',
       },
-      auto_install = true,
-      highlight = {
-        enable = true,
-        additional_vim_regex_highlighting = false,
-      },
-      indent = { enable = true },
-      incremental_selection = {
-        enable = true,
-        keymaps = {
-          init_selection = '<CR>',
-          node_incremental = '<CR>',
-          scope_incremental = '<S-CR>',
-          node_decremental = '<BS>',
-        },
-      },
+      callback = function()
+        vim.treesitter.start()
+      end,
     })
   end,
 }

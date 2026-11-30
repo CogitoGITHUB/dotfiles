@@ -29,43 +29,110 @@ vim.opt.cursorline = true
 vim.opt.scrolloff = 10
 vim.opt.undofile = true
 
--- Enable syntax highlighting
+-- Monochrome theme: white background, black text, red accents
+vim.o.termguicolors = true
+vim.o.background = "light"
 vim.cmd("syntax on")
 
--- Use GUI colors for subtle grays
-vim.o.termguicolors = true
+local black = "#000000"
+local white = "#ffffff"
+local red = "#d00000"
 
--- Light background
-vim.o.background = "light"
+local function set_theme()
+  -- Main interface
+  local groups = {
+    "Normal", "NormalNC", "NormalFloat", "FloatBorder",
+    "SignColumn", "EndOfBuffer", "MsgArea",
+    "StatusLine", "StatusLineNC", "TabLine",
+    "TabLineFill", "TabLineSel", "WinSeparator",
+    "Folded", "FoldColumn", "Pmenu", "PmenuSbar",
+    "PmenuThumb", "NonText", "Whitespace",
+    "LineNr", "FoldColumn",
+  }
 
--- Base text
-vim.api.nvim_set_hl(0, "Normal",      { fg = "#000000", bg = "#ffffff" })
-vim.api.nvim_set_hl(0, "NormalFloat", { fg = "#000000", bg = "#ffffff" })
-vim.api.nvim_set_hl(0, "StatusLine",  { fg = "#000000", bg = "#ffffff" })
-vim.api.nvim_set_hl(0, "LineNr",      { fg = "#999999", bg = "#ffffff" })
-vim.api.nvim_set_hl(0, "CursorLineNr",{ fg = "#000000", bold = true })
+  for _, group in ipairs(groups) do
+    vim.api.nvim_set_hl(0, group, { fg = black, bg = white })
+  end
 
--- Line highlight
-vim.api.nvim_set_hl(0, "CursorLine", { bg = "#eeeeee" })
+  vim.api.nvim_set_hl(0, "CursorLine", { bg = white })
+  vim.api.nvim_set_hl(0, "CursorLineNr", { fg = red, bg = white, bold = true })
+  vim.api.nvim_set_hl(0, "Visual", { fg = black, bg = red })
+  vim.api.nvim_set_hl(0, "Search", { fg = black, bg = red, bold = true })
+  vim.api.nvim_set_hl(0, "IncSearch", { fg = black, bg = red, bold = true })
+  vim.api.nvim_set_hl(0, "CurSearch", { fg = black, bg = red, bold = true })
+  vim.api.nvim_set_hl(0, "MatchParen", { fg = red, bold = true, underline = true })
 
--- Visual selection
-vim.api.nvim_set_hl(0, "Visual", { fg = "#000000", bg = "#cccccc" })
+  -- All standard syntax groups
+  local syntax_groups = {
+    "Comment", "Constant", "String", "Character",
+    "Number", "Boolean", "Float", "Identifier",
+    "Function", "Statement", "Conditional", "Repeat",
+    "Label", "Operator", "Keyword", "Exception",
+    "PreProc", "Include", "Define", "Macro",
+    "PreCondit", "Type", "StorageClass", "Structure",
+    "Typedef", "Special", "SpecialChar", "Tag",
+    "Delimiter", "SpecialComment", "Debug",
+    "Underlined", "Title",
+  }
 
--- Comments
-vim.api.nvim_set_hl(0, "Comment", { fg = "#777777", italic = true })
+  for _, group in ipairs(syntax_groups) do
+    vim.api.nvim_set_hl(0, group, { fg = black })
+  end
 
--- Subtle gray for keywords, strings, numbers, etc.
-local gray_groups = {
-  "Keyword", "Type", "Statement", "Constant",
-  "Number", "Boolean", "String", "Identifier",
-  "Function", "Operator", "Delimiter", "PreProc",
-  "Special", "Structure", "Conditional", "Repeat"
-}
-for _, g in ipairs(gray_groups) do
-  vim.api.nvim_set_hl(0, g, { fg = "#444444" })
+  -- Treesitter captures
+  local captures = {
+    "@attribute", "@boolean", "@character", "@comment",
+    "@conditional", "@constant", "@constant.builtin",
+    "@constructor", "@exception", "@field", "@float",
+    "@function", "@function.builtin", "@function.call",
+    "@keyword", "@keyword.function", "@keyword.operator",
+    "@keyword.return", "@method", "@method.call",
+    "@module", "@number", "@operator", "@parameter",
+    "@property", "@punctuation", "@punctuation.bracket",
+    "@punctuation.delimiter", "@punctuation.special",
+    "@string", "@string.escape", "@string.regex",
+    "@tag", "@tag.attribute", "@tag.delimiter",
+    "@type", "@type.builtin", "@variable",
+    "@variable.builtin",
+  }
+
+  for _, group in ipairs(captures) do
+    vim.api.nvim_set_hl(0, group, { fg = black })
+  end
+
+  -- Red diagnostic accents
+  for _, group in ipairs({
+    "DiagnosticError", "DiagnosticSignError",
+    "DiagnosticUnderlineError", "ErrorMsg",
+  }) do
+    vim.api.nvim_set_hl(0, group, { fg = red, undercurl = true })
+  end
+
+  -- Markdown rendering
+  for i = 1, 6 do
+    vim.api.nvim_set_hl(0, "RenderMarkdownH" .. i, {
+      fg = black, bg = white, bold = true,
+    })
+    vim.api.nvim_set_hl(0, "RenderMarkdownH" .. i .. "Bg", {
+      fg = black, bg = white,
+    })
+  end
+
+  vim.api.nvim_set_hl(0, "RenderMarkdownSign", { fg = red, bg = white })
+  vim.api.nvim_set_hl(0, "RenderMarkdownCode", { fg = black, bg = white })
+  vim.api.nvim_set_hl(0, "RenderMarkdownCodeInline", { fg = black, bg = white })
 end
 
+set_theme()
 
+vim.api.nvim_create_autocmd("ColorScheme", {
+  callback = set_theme,
+})
+
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "markdown",
+  callback = set_theme,
+})
 
 local map = vim.keymap.set
 local opts = { noremap = true, silent = true }
