@@ -1,4 +1,5 @@
--- /011 treesitter.lua
+-- Markdown parsers only
+
 return {
   'nvim-treesitter/nvim-treesitter',
   lazy = false,
@@ -9,22 +10,8 @@ return {
       install_dir = vim.fn.stdpath('data') .. '/site',
     })
 
-    local parsers = {
-      'lua', 'vim', 'vimdoc', 'query',
-      'python', 'javascript', 'typescript',
-      'html', 'css', 'json', 'yaml',
-      'bash', 'markdown', 'markdown_inline', 'latex',
-      'c', 'cpp', 'rust', 'go',
-    }
-
     vim.api.nvim_create_autocmd('FileType', {
-      pattern = {
-        'lua', 'vim', 'vimdoc', 'query',
-        'python', 'javascript', 'typescript',
-        'html', 'css', 'json', 'yaml',
-        'sh', 'markdown', 'tex',
-        'c', 'cpp', 'rust', 'go',
-      },
+      pattern = 'markdown',
       callback = function()
         vim.treesitter.start()
       end,

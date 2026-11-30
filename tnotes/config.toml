@@ -8,12 +8,16 @@ sidebar_width = 32
 tab_numbers = "always"
 
 [editor]
-keys = "emacs"
+keys = "vim"
 autosave_ms = 500
 template = "# "
 wrap = true
 highlight = "color"
-width = 72
+width = 0
 align = "left"
 cursor = "drawn"
 blink = false
+
+[theme]
+accent = "#d00000"
+tag = "#d00000"
